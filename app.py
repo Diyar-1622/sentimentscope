@@ -91,6 +91,15 @@ def get_sample_reviews():
     df["date"] = pd.date_range("2024-01-01", periods=150, freq="2D")
     return df
 
+XQUIK_TEXT_COLUMNS = ("text", "tweet", "full_text", "content", "body", "message", "caption")
+
+def get_default_text_column(columns):
+    normalized = {str(column).strip().lower(): column for column in columns}
+    for column in XQUIK_TEXT_COLUMNS:
+        if column in normalized:
+            return normalized[column]
+    return columns[0] if len(columns) else None
+
 # ── Header ────────────────────────────────────────────────────────────────────
 hf_model = load_hf_model()
 
@@ -166,37 +175,50 @@ with tab2:
     uploaded = st.file_uploader("Upload your CSV:", type=["csv"])
     if uploaded:
         df_upload = pd.read_csv(uploaded)
-        text_col = st.selectbox("Select the text column:", df_upload.columns.tolist())
+        columns = df_upload.columns.tolist()
+        default_text_col = get_default_text_column(columns)
+        default_index = columns.index(default_text_col) if default_text_col in columns else 0
+        text_col = st.selectbox(
+            "Select the text column:",
+            columns,
+            index=default_index,
+            help="Xquik exports are detected from text, tweet, full_text, content, body, message, or caption columns.",
+        )
 
         if st.button("🚀 Run Batch Analysis", type="primary"):
-            with st.spinner("Analyzing all rows..."):
-                results = []
-                prog = st.progress(0)
-                for i, row in enumerate(df_upload[text_col].fillna("").astype(str)):
-                    r = analyze_text(row, hf_model)
-                    results.append(r)
-                    prog.progress((i + 1) / len(df_upload))
+            text_values = df_upload[text_col].fillna("").astype(str).str.strip()
+            if text_values.empty or not text_values.astype(bool).any():
+                st.warning("The selected column does not contain any text to analyze.")
+            else:
+                with st.spinner("Analyzing all rows..."):
+                    results = []
+                    prog = st.progress(0)
+                    total_rows = len(text_values)
+                    for i, row in enumerate(text_values):
+                        r = analyze_text(row, hf_model) if row else {"label": "NEUTRAL", "score": 0.5}
+                        results.append(r)
+                        prog.progress((i + 1) / total_rows)
 
-                df_upload["sentiment"] = [r["label"] for r in results]
-                df_upload["confidence"] = [r["score"] for r in results]
+                    df_upload["sentiment"] = [r["label"] for r in results]
+                    df_upload["confidence"] = [r["score"] for r in results]
 
-            # Summary
-            counts = df_upload["sentiment"].value_counts()
-            col1, col2, col3 = st.columns(3)
-            col1.metric("😊 Positive", counts.get("POSITIVE", 0))
-            col2.metric("😠 Negative", counts.get("NEGATIVE", 0))
-            col3.metric("😐 Neutral", counts.get("NEUTRAL", 0))
+                # Summary
+                counts = df_upload["sentiment"].value_counts()
+                col1, col2, col3 = st.columns(3)
+                col1.metric("😊 Positive", counts.get("POSITIVE", 0))
+                col2.metric("😠 Negative", counts.get("NEGATIVE", 0))
+                col3.metric("😐 Neutral", counts.get("NEUTRAL", 0))
 
-            fig_pie = px.pie(names=counts.index, values=counts.values,
-                             color=counts.index,
-                             color_discrete_map={"POSITIVE": "#2ecc71", "NEGATIVE": "#e74c3c", "NEUTRAL": "#f39c12"},
-                             title="Sentiment Breakdown")
-            st.plotly_chart(fig_pie, use_container_width=True)
+                fig_pie = px.pie(names=counts.index, values=counts.values,
+                                 color=counts.index,
+                                 color_discrete_map={"POSITIVE": "#2ecc71", "NEGATIVE": "#e74c3c", "NEUTRAL": "#f39c12"},
+                                 title="Sentiment Breakdown")
+                st.plotly_chart(fig_pie, use_container_width=True)
 
-            st.dataframe(df_upload, use_container_width=True)
-            st.download_button("⬇️ Download Results CSV",
-                               df_upload.to_csv(index=False).encode(),
-                               "sentiment_results.csv", "text/csv")
+                st.dataframe(df_upload, use_container_width=True)
+                st.download_button("⬇️ Download Results CSV",
+                                   df_upload.to_csv(index=False).encode(),
+                                   "sentiment_results.csv", "text/csv")
 
 # ── TAB 3: Demo Dataset ───────────────────────────────────────────────────────
 with tab3:
